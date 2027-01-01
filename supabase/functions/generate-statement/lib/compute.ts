@@ -137,7 +137,7 @@ export function xirr(cashflows: [Date, number][]): number | null {
 
   const npv = (rate: number) => cashflows.reduce((sum, [d, cf]) => sum + cf / Math.pow(1 + rate, yearsFrac(d)), 0);
 
-  // Bisection over a bounded rate domain (-99.9% .. +10,000% annualized)
+  // Bisection over a bounded rate domain (-99.99% .. +50.00% annualized)
   // instead of Newton's method: npv(rate) flattens out and its derivative
   // goes near-singular as rate approaches -100% (the asymptote every
   // near-total-loss IRR approaches), which previously let Newton's method
@@ -145,7 +145,7 @@ export function xirr(cashflows: [Date, number][]): number | null {
   // a huge-loss cashflow pattern. Bisection only needs the endpoints to
   // bracket a root (opposite signs) to guarantee converging to one within
   // the bound.
-  let lo = -0.999, hi = 100;
+  let lo = -0.9999, hi = 0.50;
   let fLo = npv(lo), fHi = npv(hi);
   if (!isFinite(fLo) || !isFinite(fHi) || fLo * fHi > 0) return null;
   for (let i = 0; i < 200; i++) {
