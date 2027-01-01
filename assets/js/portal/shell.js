@@ -278,14 +278,14 @@ function computeXIRR(cashflows){
     return s;
   }
 
-  // Bisection over a bounded rate domain (-99.9% .. +10,000% annualised)
+  // Bisection over a bounded rate domain (-99.99% .. +50.00% annualised)
   // instead of Newton's method: npv(r) flattens out and its derivative
   // goes near-singular as r approaches -100% (the asymptote every
   // near-total-loss IRR approaches), which previously let Newton's method
   // run away to an absurd, meaningless rate for a huge-loss cashflow
   // pattern. Bisection only needs the endpoints to bracket a root
   // (opposite signs) to guarantee converging to one within the bound.
-  var lo=-0.999, hi=100, flo=npv(lo), fhi=npv(hi);
+  var lo=-0.9999, hi=0.50, flo=npv(lo), fhi=npv(hi);
   if(!isFinite(flo) || !isFinite(fhi) || flo*fhi>0) return null;
   for(var i=0;i<200;i++){
     var mid=(lo+hi)/2, fm=npv(mid);

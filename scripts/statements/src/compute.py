@@ -79,14 +79,14 @@ def xirr(cashflows: list[tuple[dt.date, float]]) -> float | None:
     def npv(rate: float) -> float:
         return sum(cf / (1 + rate) ** ((d - t0).days / 365.0) for d, cf in cashflows)
 
-    # Bisection over a bounded rate domain (-99.9% .. +10,000% annualized)
+    # Bisection over a bounded rate domain (-99.99% .. +50.00% annualized)
     # instead of Newton's method: npv(rate) flattens out and its derivative
     # goes near-singular as rate approaches -100% (the asymptote every
     # near-total-loss IRR approaches), which previously let Newton's method
     # run away to an absurd, meaningless rate for a huge-loss cashflow
     # pattern. Bisection only needs the endpoints to bracket a root
     # (opposite signs) to guarantee converging to one within the bound.
-    lo, hi = -0.999, 100.0
+    lo, hi = -0.9999, 0.50
     f_lo, f_hi = npv(lo), npv(hi)
     if not (math.isfinite(f_lo) and math.isfinite(f_hi)) or f_lo * f_hi > 0:
         return None
