@@ -515,7 +515,7 @@
       if(!jobs.length){ zyToast('Nothing to generate — every statement is already up to date'); return; }
       if(!confirm('Generate '+jobs.length+' missing statement'+(jobs.length>1?'s':'')+' now? This may take a little while.')) return;
 
-      var ok=0, fail=0;
+      var ok=0, fail=0, failures=[];
       for(var i=0;i<jobs.length;i++){
         btn.textContent='Generating '+(i+1)+'/'+jobs.length+'…';
         var job=jobs[i], payload={type:job.type};
@@ -523,10 +523,24 @@
         else if(job.distributionId){ payload.investorId=job.investorId; payload.distributionId=job.distributionId; }
         else { payload.investorId=job.investorId; payload.fyId=job.fyId; }
         try{ await zyGenerateStatement(payload, {silent:true}); ok++; }
-        catch(ex){ fail++; }
+        catch(ex){
+          fail++;
+          failures.push({
+            type: job.type,
+            investor: job.investorId ? investorName(job.investorId)+' ('+job.investorId+')' : '—',
+            txId: job.txId || '—',
+            fyId: job.fyId || '—',
+            distributionId: job.distributionId || '—',
+            error: (ex && ex.message) || 'Unknown error',
+          });
+        }
       }
       await loadDocs();
-      zyToast('Generated '+ok+' statement'+(ok!==1?'s':'')+(fail?(' · '+fail+' failed'):''));
+      if(failures.length){
+        console.warn('[Generate All Statements] '+failures.length+' job(s) failed — see table below for the exact error per job:');
+        console.table(failures);
+      }
+      zyToast('Generated '+ok+' statement'+(ok!==1?'s':'')+(fail?(' · '+fail+' failed — open the browser console for details'):''));
     }catch(ex){
       zyToast('Bulk generation failed: '+((ex&&ex.message)||'Unknown error'));
     }finally{
