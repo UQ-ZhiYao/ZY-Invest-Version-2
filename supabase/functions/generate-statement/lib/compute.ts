@@ -118,28 +118,45 @@ export function netRealizedPlAsof(capitalInjections: CapitalInjectionRow[], asof
   return Math.round(realizedPl * 100) / 100;
 }
 
-// Newton's method XIRR, mirrors compute.py's xirr(). Returns null rather
-// than a fabricated number if it fails to converge (e.g. all cashflows the
-// same sign) — callers should render that as "-".
-export function xirr(cashflows: [Date, number][], guess = 0.1): number | null {
+// Bisection XIRR, mirrors compute.py's xirr(). Returns null rather than a
+// fabricated number if it fails to converge (e.g. all cashflows the same
+// sign, or no root in the bounded domain) — callers should render that as "-".
+export function xirr(cashflows: [Date, number][]): number | null {
   if (cashflows.length < 2) return null;
   const t0 = cashflows.reduce((min, [d]) => (d < min ? d : min), cashflows[0][0]);
   const yearsFrac = (d: Date) => daysBetween(t0, d) / 365.0;
 
-  const npv = (rate: number) => cashflows.reduce((sum, [d, cf]) => sum + cf / Math.pow(1 + rate, yearsFrac(d)), 0);
-  const dnpv = (rate: number) =>
-    cashflows.reduce((sum, [d, cf]) => sum - (yearsFrac(d) * cf) / Math.pow(1 + rate, yearsFrac(d) + 1), 0);
+  const hasPos = cashflows.some(([, cf]) => cf > 0);
+  const hasNeg = cashflows.some(([, cf]) => cf < 0);
+  if (!hasPos || !hasNeg) return null;
 
-  let rate = guess;
-  for (let i = 0; i < 100; i++) {
-    const f = npv(rate);
-    const fp = dnpv(rate);
-    if (Math.abs(fp) < 1e-12) break;
-    const newRate = rate - f / fp;
-    if (Math.abs(newRate - rate) < 1e-8) return newRate;
-    rate = newRate;
-    if (rate <= -0.999) return null;
+  // A span under 30 days annualizes into a meaningless number (a tiny real
+  // return compounds into an astronomical percentage) — bail out instead.
+  const maxYears = Math.max(...cashflows.map(([d]) => yearsFrac(d)));
+  if (maxYears < 30 / 365) return null;
+
+  const npv = (rate: number) => cashflows.reduce((sum, [d, cf]) => sum + cf / Math.pow(1 + rate, yearsFrac(d)), 0);
+
+  // Bisection over a bounded rate domain (-99.9% .. +10,000% annualized)
+  // instead of Newton's method: npv(rate) flattens out and its derivative
+  // goes near-singular as rate approaches -100% (the asymptote every
+  // near-total-loss IRR approaches), which previously let Newton's method
+  // run away to an absurd, meaningless rate (e.g. "+80233482743234%") for
+  // a huge-loss cashflow pattern. Bisection only needs the endpoints to
+  // bracket a root (opposite signs) to guarantee converging to one within
+  // the bound.
+  let lo = -0.999, hi = 100;
+  let fLo = npv(lo), fHi = npv(hi);
+  if (!isFinite(fLo) || !isFinite(fHi) || fLo * fHi > 0) return null;
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2;
+    const fMid = npv(mid);
+    if (!isFinite(fMid)) return null;
+    if (fLo * fMid <= 0) { hi = mid; fHi = fMid; } else { lo = mid; fLo = fMid; }
+    if (hi - lo < 1e-10) break;
   }
+  const rate = (lo + hi) / 2;
+  if (!isFinite(rate)) return null;
   return rate;
 }
 

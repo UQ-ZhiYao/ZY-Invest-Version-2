@@ -254,41 +254,46 @@ function normalizeDistType(t){
 }
 
 // ── IRR — Newton's method on a signed cashflow timeline ─────────────────────
+// annualised percentage, or null if it can't be solved (no sign change,
+// too few points, or failed to converge).
 function computeXIRR(cashflows){
   if(!cashflows || cashflows.length<2) return null;
   var pts = cashflows
-    .map(function(c){ return { t:new Date(c.date).getTime(), amt:c.amount }; })
-    .filter(function(p){ return !isNaN(p.t); })
+    .map(function(c){ return { t:new Date(c.date).getTime(), amt:Number(c.amount) }; })
+    .filter(function(p){ return !isNaN(p.t) && isFinite(p.amt); })
     .sort(function(a,b){ return a.t-b.t; });
   if(pts.length<2) return null;
-  var t0 = pts[0].t;
-  var yrs = pts.map(function(p){ return (p.t-t0)/(365*86400000); });
   var hasPos=false, hasNeg=false;
   pts.forEach(function(p){ if(p.amt>0) hasPos=true; if(p.amt<0) hasNeg=true; });
   if(!hasPos || !hasNeg) return null;
+  var t0 = pts[0].t;
+  var yrs = pts.map(function(p){ return (p.t-t0)/(365*86400000); });
 
+  // A span under 30 days annualizes into a meaningless number (a tiny real
+  // return compounds into an astronomical percentage) — bail out instead.
+  if(yrs[yrs.length-1]<30/365) return null;
   function npv(r){
     var s=0;
     for(var i=0;i<pts.length;i++){ s += pts[i].amt/Math.pow(1+r,yrs[i]); }
     return s;
   }
-  function dnpv(r){
-    var s=0;
-    for(var i=0;i<pts.length;i++){ if(yrs[i]>0) s += -yrs[i]*pts[i].amt/Math.pow(1+r,yrs[i]+1); }
-    return s;
-  }
 
-  var r=0.1;
-  for(var iter=0; iter<100; iter++){
-    var f=npv(r), fp=dnpv(r);
-    if(!isFinite(f)) return null;
-    if(Math.abs(fp)<1e-10) break;
-    var rNext=r-f/fp;
-    if(!isFinite(rNext)) break;
-    if(rNext<=-0.999) rNext=-0.999;
-    if(Math.abs(rNext-r)<1e-7){ r=rNext; break; }
-    r=rNext;
+  // Bisection over a bounded rate domain (-99.9% .. +10,000% annualised)
+  // instead of Newton's method: npv(r) flattens out and its derivative
+  // goes near-singular as r approaches -100% (the asymptote every
+  // near-total-loss IRR approaches), which previously let Newton's method
+  // run away to an absurd, meaningless rate for a huge-loss cashflow
+  // pattern. Bisection only needs the endpoints to bracket a root
+  // (opposite signs) to guarantee converging to one within the bound.
+  var lo=-0.999, hi=100, flo=npv(lo), fhi=npv(hi);
+  if(!isFinite(flo) || !isFinite(fhi) || flo*fhi>0) return null;
+  for(var i=0;i<200;i++){
+    var mid=(lo+hi)/2, fm=npv(mid);
+    if(!isFinite(fm)) return null;
+    if(flo*fm<=0){ hi=mid; fhi=fm; } else { lo=mid; flo=fm; }
+    if(hi-lo<1e-10) break;
   }
-  if(!isFinite(r) || Math.abs(npv(r))>1) return null;
+  var r=(lo+hi)/2;
+  if(!isFinite(r)) return null;
   return r*100;
 }
