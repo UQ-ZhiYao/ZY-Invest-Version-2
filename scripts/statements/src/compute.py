@@ -8,6 +8,7 @@ admin console shows, just computed once more server-side for the PDF.
 from __future__ import annotations
 
 import datetime as dt
+import math
 from dataclasses import dataclass
 
 
@@ -52,38 +53,56 @@ def account_id(account_type: str, issued_date: dt.date) -> str:
     return f"{prefix}A00{issued_date.strftime('%y%m%d')}"
 
 
-def xirr(cashflows: list[tuple[dt.date, float]], guess: float = 0.1) -> float | None:
-    """Annualized IRR for dated cashflows via Newton's method (the template's
-    "Annualized Performance*" footnote references this same method). Returns
-    None if it fails to converge (e.g. all cashflows same sign) — callers
-    should render that as "-" rather than a fabricated number.
+def xirr(cashflows: list[tuple[dt.date, float]]) -> float | None:
+    """Annualized IRR for dated cashflows via bisection (the template's
+    "Annualized Performance*" footnote references Newton's method, but this
+    mirrors the bisection solver in assets/js/portal/shell.js — see its
+    comment for why). Returns None if it fails to converge (e.g. all
+    cashflows same sign, or no root in the bounded domain) — callers should
+    render that as "-" rather than a fabricated number.
     """
     if len(cashflows) < 2:
         return None
     t0 = min(d for d, _ in cashflows)
 
+    has_pos = any(cf > 0 for _, cf in cashflows)
+    has_neg = any(cf < 0 for _, cf in cashflows)
+    if not has_pos or not has_neg:
+        return None
+
+    # A span under 30 days annualizes into a meaningless number (a tiny
+    # real return compounds into an astronomical percentage) — bail out.
+    max_years = max((d - t0).days / 365.0 for d, _ in cashflows)
+    if max_years < 30 / 365:
+        return None
+
     def npv(rate: float) -> float:
         return sum(cf / (1 + rate) ** ((d - t0).days / 365.0) for d, cf in cashflows)
 
-    def dnpv(rate: float) -> float:
-        return sum(
-            -((d - t0).days / 365.0) * cf / (1 + rate) ** ((d - t0).days / 365.0 + 1)
-            for d, cf in cashflows
-        )
-
-    rate = guess
-    for _ in range(100):
-        f = npv(rate)
-        fp = dnpv(rate)
-        if abs(fp) < 1e-12:
-            break
-        new_rate = rate - f / fp
-        if abs(new_rate - rate) < 1e-8:
-            return new_rate
-        rate = new_rate
-        if rate <= -0.999:
+    # Bisection over a bounded rate domain (-99.9% .. +10,000% annualized)
+    # instead of Newton's method: npv(rate) flattens out and its derivative
+    # goes near-singular as rate approaches -100% (the asymptote every
+    # near-total-loss IRR approaches), which previously let Newton's method
+    # run away to an absurd, meaningless rate for a huge-loss cashflow
+    # pattern. Bisection only needs the endpoints to bracket a root
+    # (opposite signs) to guarantee converging to one within the bound.
+    lo, hi = -0.999, 100.0
+    f_lo, f_hi = npv(lo), npv(hi)
+    if not (math.isfinite(f_lo) and math.isfinite(f_hi)) or f_lo * f_hi > 0:
+        return None
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        f_mid = npv(mid)
+        if not math.isfinite(f_mid):
             return None
-    return rate
+        if f_lo * f_mid <= 0:
+            hi, f_hi = mid, f_mid
+        else:
+            lo, f_lo = mid, f_mid
+        if hi - lo < 1e-10:
+            break
+    rate = (lo + hi) / 2
+    return rate if math.isfinite(rate) else None
 
 
 def _parse_date(v) -> dt.date:
