@@ -156,10 +156,13 @@ function breakOversizedWord(word: string, font: PDFFont, size: number, maxWidth:
 // A "\n" in the source text is a forced line break (e.g. a transaction
 // type with its reference ID on the next line within one table cell) —
 // each side of it wraps independently by width, same as the whole string
-// would without any "\n" in it.
+// would without any "\n" in it. Split on "\n" before sanitizing each side,
+// since sanitizeForPdf() (defined below) also neutralizes "\n" — sanitizing
+// first would destroy this intentional break.
 export function wrapText(text: unknown, font: PDFFont, size: number, maxWidth: number): string[] {
   const lines: string[] = [];
-  for (const para of String(text).split("\n")) {
+  for (const rawPara of String(text).split("\n")) {
+    const para = sanitizeForPdf(rawPara);
     const words = para.split(" ").flatMap((w) => breakOversizedWord(w, font, size, maxWidth));
     let cur = "";
     for (const w of words) {
@@ -176,12 +179,21 @@ export function wrapText(text: unknown, font: PDFFont, size: number, maxWidth: n
   return lines.length ? lines : [""];
 }
 
+// pdf-lib's standard fonts (Helvetica, Times, etc.) use WinAnsiEncoding,
+// which can't encode most ASCII control characters — a stray \r (e.g. from
+// Windows-style \r\n line endings pasted into a name/address/bank field)
+// throws and fails the whole statement. Strip control characters instead
+// of crashing; every drawText* call below routes through this.
+function sanitizeForPdf(text: unknown): string {
+  return String(text).replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim();
+}
+
 export function drawText(
   doc: Doc,
   text: unknown,
   { x, y, font, size, color = BLACK }: { x: number; y: number; font: PDFFont; size: number; color?: RGB },
 ): void {
-  doc.page.drawText(String(text), { x, y, size, font, color });
+  doc.page.drawText(sanitizeForPdf(text), { x, y, size, font, color });
 }
 
 // Draws right-aligned text at x (x is the RIGHT edge).
@@ -190,8 +202,9 @@ export function drawTextRight(
   text: unknown,
   { x, y, font, size, color = BLACK }: { x: number; y: number; font: PDFFont; size: number; color?: RGB },
 ): void {
-  const w = font.widthOfTextAtSize(String(text), size);
-  doc.page.drawText(String(text), { x: x - w, y, size, font, color });
+  const clean = sanitizeForPdf(text);
+  const w = font.widthOfTextAtSize(clean, size);
+  doc.page.drawText(clean, { x: x - w, y, size, font, color });
 }
 
 // Draws horizontally-centered text at x (x is the CENTER of the text block).
@@ -200,8 +213,9 @@ export function drawTextCenter(
   text: unknown,
   { x, y, font, size, color = BLACK }: { x: number; y: number; font: PDFFont; size: number; color?: RGB },
 ): void {
-  const w = font.widthOfTextAtSize(String(text), size);
-  doc.page.drawText(String(text), { x: x - w / 2, y, size, font, color });
+  const clean = sanitizeForPdf(text);
+  const w = font.widthOfTextAtSize(clean, size);
+  doc.page.drawText(clean, { x: x - w / 2, y, size, font, color });
 }
 
 export function drawRect(doc: Doc, { x, y, width, height }: { x: number; y: number; width: number; height: number }): void {
